@@ -56,7 +56,7 @@
             width: 100%;
             height: 100%;
             z-index: -1;
-            object-fit: cover;
+            object-fit: contain;
             transform: translateZ(0);
             -webkit-transform: translateZ(0);
         }
@@ -234,7 +234,7 @@
     
     <script>
         // 配置参数
-        const maxSpeed = 1.0;  // 最大前进速度
+        const maxSpeed = 0.4;  // 最大前进速度
         const maxReverseSpeed = -0.4; // 最大后退速度
         const maxTurn = 1.0;   // 最大转弯速度
         const deadZone = 0.1;  // 死区大小

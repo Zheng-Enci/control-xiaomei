@@ -18,7 +18,7 @@ class SpeedAndTurn:
         threading.Thread(target = stop_car).start()
 
     def set_speed_and_turn(self, speed: float, turn: float) -> None:
-        speed = min(speed, 1.0)
+        speed = min(speed, 0.4)
         speed = max(speed, -0.4)
 
         turn = min(turn, 1.0)
@@ -49,14 +49,14 @@ def main():
     def set_speed_and_turn():
         speed = request.form.get('speed')
         if speed is None or speed == '':
-            return jsonify({'TF': 'F', 'message': 'Speed should be a number between -0.4 and 1.0'})
+            return jsonify({'TF': 'F', 'message': 'Speed should be a number between -0.4 and 0.4'})
         try:
             speed = float(speed)
         except Exception as e:
             return jsonify({'TF': 'F', 'message': str(e)})
 
-        if speed < -0.4 or speed > 1.0:
-            return jsonify({'TF': 'F', 'message': 'Speed should be a number between -0.4 and 1.0'})
+        if speed < -0.4 or speed > 0.4:
+            return jsonify({'TF': 'F', 'message': 'Speed should be a number between -0.4 and 0.4'})
 
         turn = request.form.get('turn')
         if turn is None or turn == '':
