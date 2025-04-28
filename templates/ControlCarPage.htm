@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>小美底盘控制</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            touch-action: manipulation;
+        }
+        
+        body {
+            font-family: 'PingFang SC', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            background-color: #f5f5f5;
+            color: #333;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            display: flex;
+            flex-direction: column;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        
+        .header {
+            background-color: #007bff;
+            color: white;
+            text-align: center;
+            padding: 10px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        
+        .status-panel {
+            background-color: #fff;
+            border-radius: 10px;
+            margin: 5px 10px;
+            padding: 10px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        
+        .status-item {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 5px;
+        }
+        
+        .current-value {
+            font-weight: bold;
+            color: #007bff;
+        }
+        
+        .control-panel {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            padding: 10px;
+            justify-content: flex-end;
+            padding-bottom: 60px;
+        }
+        
+        .joystick-container {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        
+        .joystick {
+            position: relative;
+            width: 280px;
+            height: 280px;
+            border-radius: 50%;
+            background-color: #e0e0e0;
+            border: 2px solid #ccc;
+        }
+        
+        /* 添加摇杆辅助线 */
+        .joystick::before,
+        .joystick::after {
+            content: '';
+            position: absolute;
+            background-color: #ccc;
+        }
+        
+        /* 水平线 */
+        .joystick::before {
+            width: 80%;
+            height: 1px;
+            top: 50%;
+            left: 10%;
+        }
+        
+        /* 垂直线 */
+        .joystick::after {
+            width: 1px;
+            height: 80%;
+            top: 10%;
+            left: 50%;
+        }
+        
+        .joystick-inner {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 100px;
+            height: 100px;
+            border-radius: 50%;
+            background-color: #007bff;
+            cursor: pointer;
+            box-shadow: 0 3px 5px rgba(0,0,0,0.2);
+            z-index: 1;
+            transition: transform 0.1s ease-out;
+        }
+        
+        .button-panel {
+            display: flex;
+            justify-content: center;
+            padding: 10px 15px;
+        }
+        
+        .control-button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            border-radius: 50px;
+            padding: 15px 0;
+            width: 80%;
+            font-size: 18px;
+            font-weight: bold;
+            box-shadow: 0 3px 5px rgba(0,0,0,0.2);
+            transition: all 0.2s;
+        }
+        
+        .control-button:active {
+            transform: scale(0.95);
+            background-color: #0056b3;
+        }
+        
+        .video-container {
+            width: 100%;
+            height: 240px;
+            background-color: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            margin: 10px 0;
+        }
+        
+        #video-feed {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">小美底盘控制</div>
+    
+    <div class="status-panel">
+        <div class="status-item">
+            <span>线速度:</span>
+            <span id="speed-value" class="current-value">0.00 m/s</span>
+        </div>
+        <div class="status-item">
+            <span>角速度:</span>
+            <span id="turn-value" class="current-value">0.00 rad/s</span>
+        </div>
+    </div>
+    
+    <div class="video-container">
+        <img id="video-feed" src="/get_frame" alt="视频流">
+    </div>
+    
+    <div class="control-panel">
+        <div class="joystick-container">
+            <div id="joystick" class="joystick">
+                <div id="joystick-inner" class="joystick-inner"></div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // 配置参数
+        const maxSpeed = 1.0;  // 最大前进速度
+        const maxReverseSpeed = 0.4; // 最大后退速度
+        const maxTurn = 1.0;   // 最大转弯速度
+        const updateInterval = 50; // 更新间隔(ms)
+        const deadZone = 0.1;  // 死区大小
+        const smoothingFactor = 0.3; // 平滑因子
+        
+        // 当前状态
+        let currentSpeed = 0;
+        let currentTurn = 0;
+        let targetSpeed = 0;
+        let targetTurn = 0;
+        let isDragging = false;
+        let isChanging = false;
+        let lastSent = { speed: 0, turn: 0 };
+        
+        // DOM 元素
+        const joystickEl = document.getElementById('joystick');
+        const joystickInnerEl = document.getElementById('joystick-inner');
+        const speedValueEl = document.getElementById('speed-value');
+        const turnValueEl = document.getElementById('turn-value');
+        
+        // 获取摇杆的位置和尺寸信息
+        const getJoystickRect = () => joystickEl.getBoundingClientRect();
+        
+        // 计算摇杆中心点
+        const getJoystickCenter = () => {
+            const rect = getJoystickRect();
+            return {
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2
+            };
+        };
+        
+        // 根据触摸或鼠标位置计算速度和转向
+        const calculateSpeedAndTurn = (clientX, clientY) => {
+            const center = getJoystickCenter();
+            const rect = getJoystickRect();
+            
+            // 计算相对于中心的位置（-1到1的范围）
+            const radius = rect.width / 2;
+            let deltaX = (clientX - center.x) / radius;
+            let deltaY = (center.y - clientY) / radius; // 反转Y轴，上为正
+            
+            // 限制在圆形范围内
+            const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+            if (distance > 1) {
+                deltaX /= distance;
+                deltaY /= distance;
+            }
+            
+            // 应用死区
+            if (Math.abs(deltaX) < deadZone) deltaX = 0;
+            if (Math.abs(deltaY) < deadZone) deltaY = 0;
+            
+            // 计算速度和转向
+            // Y轴控制线速度
+            let speed = deltaY * (deltaY > 0 ? maxSpeed : maxReverseSpeed);
+            // X轴控制角速度（负号表示向右为正方向）
+            let turn = -deltaX * maxTurn;
+            
+            return { speed, turn, deltaX, deltaY };
+        };
+        
+        // 平滑更新值
+        const smoothUpdate = () => {
+            currentSpeed += (targetSpeed - currentSpeed) * smoothingFactor;
+            currentTurn += (targetTurn - currentTurn) * smoothingFactor;
+            
+            // 当值接近目标值时，直接设置为目标值
+            if (Math.abs(currentSpeed - targetSpeed) < 0.01) currentSpeed = targetSpeed;
+            if (Math.abs(currentTurn - targetTurn) < 0.01) currentTurn = targetTurn;
+            
+            updateSpeedAndTurnDisplay();
+        };
+        
+        // 更新摇杆位置
+        const updateJoystickPosition = (deltaX, deltaY) => {
+            const rect = getJoystickRect();
+            const radius = (rect.width - joystickInnerEl.offsetWidth) / 2;
+            
+            joystickInnerEl.style.transform = `translate(
+                calc(-50% + ${deltaX * radius}px), 
+                calc(-50% + ${-deltaY * radius}px)
+            )`;
+        };
+        
+        // 更新速度和转向显示
+        const updateSpeedAndTurnDisplay = () => {
+            speedValueEl.textContent = currentSpeed.toFixed(2) + ' m/s';
+            turnValueEl.textContent = currentTurn.toFixed(2) + ' rad/s';
+        };
+        
+        // 重置摇杆位置
+        const resetJoystick = () => {
+            joystickInnerEl.style.transform = 'translate(-50%, -50%)';
+            targetSpeed = 0;
+            targetTurn = 0;
+            updateSpeedAndTurnDisplay();
+            forceSendStopCommand();
+        };
+        
+        // 强制发送停止指令
+        const forceSendStopCommand = () => {
+            if (isChanging) return;
+            
+            isChanging = true;
+            
+            const formData = new FormData();
+            formData.append('speed', 0);
+            formData.append('turn', 0);
+            
+            fetch('/set_speed_and_turn', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.TF === 'T') {
+                    lastSent.speed = 0;
+                    lastSent.turn = 0;
+                } else {
+                    console.error('发送停止指令失败:', data.message);
+                }
+                isChanging = false;
+            })
+            .catch(error => {
+                console.error('网络错误:', error);
+                isChanging = false;
+            });
+        };
+        
+        // 发送速度和转向到服务器
+        const sendSpeedAndTurn = () => {
+            if (isChanging) return;
+            
+            // 如果值没有变化，则不发送
+            if (lastSent.speed === currentSpeed && lastSent.turn === currentTurn) {
+                return;
+            }
+            
+            isChanging = true;
+            
+            const formData = new FormData();
+            formData.append('speed', currentSpeed);
+            formData.append('turn', currentTurn);
+            
+            fetch('/set_speed_and_turn', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.TF === 'T') {
+                    lastSent.speed = currentSpeed;
+                    lastSent.turn = currentTurn;
+                } else {
+                    console.error('发送失败:', data.message);
+                }
+                isChanging = false;
+            })
+            .catch(error => {
+                console.error('网络错误:', error);
+                isChanging = false;
+            });
+        };
+        
+        // 定期获取当前速度和转向
+        const fetchCurrentSpeedAndTurn = () => {
+            // 只在不拖动时更新
+            if (!isDragging) {
+                fetch('/get_speed_and_turn')
+                    .then(response => response.json())
+                    .then(data => {
+                        currentSpeed = data.speed;
+                        currentTurn = data.turn;
+                        updateSpeedAndTurnDisplay();
+                    })
+                    .catch(error => {
+                        console.error('获取当前速度和转向失败:', error);
+                    });
+            }
+        };
+        
+        // 触摸事件处理
+        joystickEl.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            isDragging = true;
+            const touch = e.touches[0];
+            const result = calculateSpeedAndTurn(touch.clientX, touch.clientY);
+            targetSpeed = result.speed;
+            targetTurn = result.turn;
+            updateJoystickPosition(result.deltaX, result.deltaY);
+            updateSpeedAndTurnDisplay();
+            sendSpeedAndTurn();
+        });
+        
+        document.addEventListener('touchmove', (e) => {
+            if (isDragging && e.touches.length > 0) {
+                e.preventDefault();
+                const touch = e.touches[0];
+                const result = calculateSpeedAndTurn(touch.clientX, touch.clientY);
+                targetSpeed = result.speed;
+                targetTurn = result.turn;
+                updateJoystickPosition(result.deltaX, result.deltaY);
+                updateSpeedAndTurnDisplay();
+                sendSpeedAndTurn();
+            }
+        });
+        
+        document.addEventListener('touchend', () => {
+            if (isDragging) {
+                isDragging = false;
+                resetJoystick();
+            }
+        });
+        
+        // 鼠标事件处理（用于桌面端调试）
+        joystickEl.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            isDragging = true;
+            const result = calculateSpeedAndTurn(e.clientX, e.clientY);
+            targetSpeed = result.speed;
+            targetTurn = result.turn;
+            updateJoystickPosition(result.deltaX, result.deltaY);
+            updateSpeedAndTurnDisplay();
+            sendSpeedAndTurn();
+        });
+        
+        document.addEventListener('mousemove', (e) => {
+            if (isDragging) {
+                e.preventDefault();
+                const result = calculateSpeedAndTurn(e.clientX, e.clientY);
+                targetSpeed = result.speed;
+                targetTurn = result.turn;
+                updateJoystickPosition(result.deltaX, result.deltaY);
+                updateSpeedAndTurnDisplay();
+                sendSpeedAndTurn();
+            }
+        });
+        
+        document.addEventListener('mouseup', () => {
+            if (isDragging) {
+                isDragging = false;
+                resetJoystick();
+            }
+        });
+        
+        // 屏蔽浏览器默认行为，防止在iOS上拖动时出现弹性滚动
+        document.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+        }, { passive: false });
+        
+        // 定期发送数据和获取状态
+        setInterval(() => {
+            smoothUpdate();
+            if (!isDragging) {
+                // 如果不在拖动状态，持续发送停止指令
+                forceSendStopCommand();
+            } else {
+                // 在拖动状态时发送当前速度
+                sendSpeedAndTurn();
+            }
+        }, updateInterval);
+        setInterval(fetchCurrentSpeedAndTurn, 1000);
+        
+        // 初始化
+        resetJoystick();
+    </script>
+</body>
+</html>
